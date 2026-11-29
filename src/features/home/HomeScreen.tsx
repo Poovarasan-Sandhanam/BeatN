@@ -1,24 +1,35 @@
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import {
-  ActivityIndicator,
-  Animated,
-  Pressable,
-  RefreshControl,
-  SectionList,
-  StyleSheet,
-  View,
-} from 'react-native';
+import { Pressable, RefreshControl, SectionList, StyleSheet, View } from 'react-native';
+import Animated, { FadeIn as Enter, FadeInDown, useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { JournalEntry } from '../../domain/entry/JournalEntry';
 import { useServices } from '../../services/ServiceProvider';
 import { formatDuration } from '../../shared/format';
 import { useTheme } from '../../shared/theme';
-import { Button, Chip, FadeIn, Glyph, IconButton, PressableScale, Skeleton, Text } from '../../shared/ui';
+import { LIFT_GLOW, withAlpha } from '../../shared/theme/color';
+import {
+  Aurora,
+  Button,
+  Chip,
+  CountUp,
+  FadeIn,
+  Glyph,
+  GlowOrb,
+  IconButton,
+  PressableScale,
+  Skeleton,
+  Text,
+} from '../../shared/ui';
+import { useDrift } from '../../shared/ui/Aurora';
 import { describeStatus, formatClockTime, formatEntryDate, isSilent, previewOf } from './entryStatus';
 import { computeInsights, formatLongDate, greetingFor, groupByDay } from './journalInsights';
+import { isHeavyMood, kindWordsFor } from './kindWords';
 import { moodLook } from './mood';
+
+/** A heavy entry this recent still shapes the home screen's tone. */
+const HEAVY_WINDOW_MS = 36 * 60 * 60 * 1000;
 
 export default function HomeScreen() {
   const theme = useTheme();
@@ -28,6 +39,8 @@ export default function HomeScreen() {
 
   const [entries, setEntries] = useState<JournalEntry[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  // When the list was read — "recent" is measured from here, keeping render pure.
+  const [loadedAt, setLoadedAt] = useState(0);
 
   // `isCancelled` lets the effect drop a result that arrived after unmount.
   const load = useCallback(
@@ -39,6 +52,7 @@ export default function HomeScreen() {
       // (SIGSEGV in UIManager::animationTick) when a new entry arrived while
       // the record screen was closing. New cards fade in via FadeIn instead.
       setEntries(next);
+      setLoadedAt(Date.now());
     },
     [services],
   );
@@ -69,6 +83,18 @@ export default function HomeScreen() {
   const sections = useMemo(() => groupByDay(entries ?? []), [entries]);
   const insights = useMemo(() => computeInsights(entries ?? []), [entries]);
   const record = useCallback(() => router.push('/record'), [router]);
+  const breathe = useCallback(() => router.push('/breathe'), [router]);
+
+  // The latest mood sets the tone. After a heavy entry the light turns warm
+  // and hopeful rather than mirroring the low mood back.
+  const latest = entries?.[0];
+  const latestMood = latest?.mood?.value ?? null;
+  const heavy = latest != null && isHeavyMood(latestMood) && loadedAt - latest.createdAt < HEAVY_WINDOW_MS;
+  const tint = heavy
+    ? LIFT_GLOW
+    : latestMood && latestMood !== 'unknown'
+      ? moodLook(latestMood, theme.isDark).color
+      : undefined;
 
   const header = (
     <View style={{ gap: theme.spacing.xs, paddingTop: insets.top + theme.spacing.lg }}>
@@ -84,15 +110,22 @@ export default function HomeScreen() {
       <Pressable
         onLongPress={__DEV__ ? () => router.push('/dev') : undefined}
         delayLongPress={800}
-        accessibilityRole="header">
-        <Text variant="hero">{greetingFor()}</Text>
+        accessibilityRole="header"
+        accessibilityLabel={greetingFor()}>
+        <Greeting text={greetingFor()} />
       </Pressable>
+      <Animated.View entering={Enter.duration(900).delay(450)}>
+        <Text variant="body" tone="muted" style={{ fontStyle: 'italic' }}>
+          {kindWordsFor(new Date(), heavy ? latestMood : null)}
+        </Text>
+      </Animated.View>
     </View>
   );
 
   if (!services || entries === null) {
     return (
       <View style={[styles.fill, { backgroundColor: theme.colors.background, paddingHorizontal: theme.spacing.xl }]}>
+        <Aurora />
         {header}
         <View style={{ gap: theme.spacing.md, marginTop: theme.spacing.xxl }} accessibilityLabel="Opening your journal">
           {[0, 1, 2].map((i) => (
@@ -115,11 +148,12 @@ export default function HomeScreen() {
   }
 
   if (entries.length === 0) {
-    return <EmptyJournal header={header} onRecord={record} />;
+    return <EmptyJournal header={header} onRecord={record} onBreathe={breathe} />;
   }
 
   return (
     <View style={[styles.fill, { backgroundColor: theme.colors.background }]}>
+      <Aurora tint={tint} />
       <SectionList
         sections={sections}
         keyExtractor={(entry) => entry.id}
@@ -136,6 +170,7 @@ export default function HomeScreen() {
           <View style={{ gap: theme.spacing.xl, marginBottom: theme.spacing.sm }}>
             {header}
             <FadeIn delay={60} style={{ gap: theme.spacing.sm }}>
+              {heavy && <SlowMinuteCard onPress={breathe} />}
               <PressableScale
                 onPress={() => router.push('/insights')}
                 accessibilityRole="button"
@@ -173,6 +208,19 @@ export default function HomeScreen() {
                   <Glyph name="back" color={theme.colors.accent} size={14} />
                 </View>
               </PressableScale>
+              {!heavy && (
+                <Pressable
+                  onPress={breathe}
+                  accessibilityRole="button"
+                  accessibilityLabel="Take a slow minute. A one-minute breathing reset."
+                  hitSlop={8}
+                  style={styles.breatheLink}>
+                  <BreathDot />
+                  <Text variant="captionStrong" tone="muted">
+                    Take a slow minute
+                  </Text>
+                </Pressable>
+              )}
             </FadeIn>
           </View>
         }
@@ -217,7 +265,7 @@ function StatTile({ value, label }: { value: number | string; label: string }) {
           padding: theme.spacing.md,
         },
       ]}>
-      <Text variant="numeric">{value}</Text>
+      <CountUp variant="numeric" value={value} />
       <Text variant="caption" tone="muted" numberOfLines={1}>
         {label}
       </Text>
@@ -295,7 +343,7 @@ function BusyChip({ label }: { label: string }) {
       accessibilityLabel={label}
       accessibilityState={{ busy: true }}
       style={[styles.busyChip, { backgroundColor: theme.colors.accentSoft, borderRadius: theme.radius.pill }]}>
-      <ActivityIndicator size="small" color={theme.colors.accent} style={styles.busySpinner} />
+      <BreathDot color={theme.colors.accent} />
       <Text variant="captionStrong" tone="accent">
         {label}
       </Text>
@@ -306,26 +354,117 @@ function BusyChip({ label }: { label: string }) {
 function RecordFab({ onPress }: { onPress: () => void }) {
   const theme = useTheme();
   return (
+    <View>
+      <FabGlow color={theme.colors.recording} />
+      <PressableScale
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel="New entry"
+        accessibilityHint="Opens the recorder"
+        pressedScale={0.94}
+        style={[
+          styles.fab,
+          {
+            backgroundColor: theme.colors.ink,
+            borderRadius: theme.radius.pill,
+            boxShadow: `0 10px 30px ${theme.colors.shadow}`,
+          },
+        ]}>
+        <View style={[styles.fabIcon, { backgroundColor: theme.colors.recording }]}>
+          <Glyph name="mic" color="#FFFFFF" size={18} />
+        </View>
+        <Text variant="bodyStrong" style={{ color: theme.colors.background }}>
+          New entry
+        </Text>
+      </PressableScale>
+    </View>
+  );
+}
+
+/** A warm light under the record button, breathing slowly: it's here when you're ready. */
+function FabGlow({ color }: { color: string }) {
+  const phase = useDrift(6_000, false);
+  const style = useAnimatedStyle(() => {
+    const b = Math.sin(phase.value * Math.PI * 2) * 0.5 + 0.5;
+    return { opacity: 0.35 + b * 0.4, transform: [{ scaleX: 1 + b * 0.08 }, { scaleY: 1 + b * 0.2 }] };
+  });
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.fabGlow,
+        {
+          experimental_backgroundImage: `radial-gradient(ellipse at center, ${withAlpha(color, 0.45)} 0%, ${withAlpha(color, 0)} 70%)`,
+        },
+        style,
+      ]}
+    />
+  );
+}
+
+/** The greeting arrives a word at a time, like someone saying it. */
+function Greeting({ text }: { text: string }) {
+  const words = text.split(' ');
+  return (
+    <View style={styles.greeting} importantForAccessibility="no-hide-descendants">
+      {words.map((word, i) => (
+        <Animated.View
+          key={`${word}-${i}`}
+          entering={FadeInDown.duration(700)
+            .delay(80 + i * 140)
+            .springify()
+            .damping(18)}>
+          <Text variant="hero">
+            {word}
+            {i < words.length - 1 ? ' ' : ''}
+          </Text>
+        </Animated.View>
+      ))}
+    </View>
+  );
+}
+
+/** A small dot that breathes — "something is quietly happening", without a spinner's urgency. */
+function BreathDot({ color }: { color?: string }) {
+  const phase = useDrift(2_400, false);
+  const style = useAnimatedStyle(() => {
+    const b = Math.sin(phase.value * Math.PI * 2) * 0.5 + 0.5;
+    return { opacity: 0.45 + b * 0.55, transform: [{ scale: 0.8 + b * 0.4 }] };
+  });
+  return (
+    <Animated.View
+      style={[styles.breathDot, { backgroundColor: color ?? LIFT_GLOW }, style]}
+      accessibilityElementsHidden
+    />
+  );
+}
+
+/** Shown after a heavy entry: an offer, never a nudge. */
+function SlowMinuteCard({ onPress }: { onPress: () => void }) {
+  const theme = useTheme();
+  return (
     <PressableScale
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel="New entry"
-      accessibilityHint="Opens the recorder"
-      pressedScale={0.94}
+      accessibilityLabel="That sounded like a heavy one. Take a slow minute — a one-minute breathing reset."
       style={[
-        styles.fab,
+        styles.slowCard,
         {
-          backgroundColor: theme.colors.ink,
-          borderRadius: theme.radius.pill,
-          boxShadow: `0 10px 30px ${theme.colors.shadow}`,
+          backgroundColor: withAlpha(LIFT_GLOW, theme.isDark ? 0.16 : 0.22),
+          borderRadius: theme.radius.md,
+          padding: theme.spacing.md,
         },
       ]}>
-      <View style={[styles.fabIcon, { backgroundColor: theme.colors.recording }]}>
-        <Glyph name="mic" color="#FFFFFF" size={18} />
+      <BreathDot />
+      <View style={styles.fill}>
+        <Text variant="bodyStrong">Heavy day? Take a slow minute.</Text>
+        <Text variant="caption" tone="muted">
+          Breathe with a light for one minute.
+        </Text>
       </View>
-      <Text variant="bodyStrong" style={{ color: theme.colors.background }}>
-        New entry
-      </Text>
+      <View style={{ transform: [{ scaleX: -1 }] }}>
+        <Glyph name="back" color={theme.colors.inkMuted} size={14} />
+      </View>
     </PressableScale>
   );
 }
@@ -336,7 +475,15 @@ const PROMPTS = [
   'Something you keep putting off — and why.',
 ];
 
-function EmptyJournal({ header, onRecord }: { header: ReactNode; onRecord: () => void }) {
+function EmptyJournal({
+  header,
+  onRecord,
+  onBreathe,
+}: {
+  header: ReactNode;
+  onRecord: () => void;
+  onBreathe: () => void;
+}) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
 
@@ -350,10 +497,15 @@ function EmptyJournal({ header, onRecord }: { header: ReactNode; onRecord: () =>
           paddingBottom: insets.bottom + theme.spacing.xl,
         },
       ]}>
+      <Aurora />
       {header}
       <View style={[styles.fill, { justifyContent: 'center', gap: theme.spacing.xl }]}>
-        <FadeIn style={{ alignItems: 'center' }}>
-          <BreathingRings />
+        <FadeIn style={{ alignItems: 'center', paddingVertical: theme.spacing.xl }}>
+          <GlowOrb size={72} color={theme.colors.accent} idle>
+            <View style={[styles.ringCore, { backgroundColor: theme.colors.accent }]}>
+              <Glyph name="mic" color={theme.colors.onAccent} size={28} />
+            </View>
+          </GlowOrb>
         </FadeIn>
         <FadeIn delay={120} style={{ gap: theme.spacing.sm }}>
           <Text variant="display" align="center">
@@ -383,50 +535,10 @@ function EmptyJournal({ header, onRecord }: { header: ReactNode; onRecord: () =>
           ))}
         </FadeIn>
       </View>
-      <FadeIn delay={320}>
+      <FadeIn delay={320} style={{ gap: theme.spacing.xs }}>
         <Button label="Record your first entry" icon="mic" size="large" onPress={onRecord} />
+        <Button label="Or take a slow minute first" variant="ghost" onPress={onBreathe} />
       </FadeIn>
-    </View>
-  );
-}
-
-/** Slow concentric pulse around the mic — an invitation, not an alarm. */
-function BreathingRings() {
-  const theme = useTheme();
-  const [breath] = useState(() => new Animated.Value(0));
-
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(breath, { toValue: 1, duration: 2400, useNativeDriver: true }),
-        Animated.timing(breath, { toValue: 0, duration: 2400, useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [breath]);
-
-  const ring = (size: number, from: number, to: number) => (
-    <Animated.View
-      style={{
-        position: 'absolute',
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        backgroundColor: theme.colors.accentSoft,
-        opacity: breath.interpolate({ inputRange: [0, 1], outputRange: [from, to] }),
-        transform: [{ scale: breath.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1.04] }) }],
-      }}
-    />
-  );
-
-  return (
-    <View style={styles.rings} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      {ring(150, 0.35, 0.7)}
-      {ring(108, 0.7, 1)}
-      <View style={[styles.ringCore, { backgroundColor: theme.colors.accent }]}>
-        <Glyph name="mic" color={theme.colors.onAccent} size={28} />
-      </View>
     </View>
   );
 }
@@ -441,8 +553,11 @@ const styles = StyleSheet.create({
   insightsLink: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   stat: { flex: 1, borderWidth: StyleSheet.hairlineWidth, gap: 2 },
   busyChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 4 },
-  // The small indicator is 20pt; scaled to sit on the caption's line height.
-  busySpinner: { transform: [{ scale: 0.7 }], marginLeft: -4, marginRight: -2 },
+  breathDot: { width: 8, height: 8, borderRadius: 4 },
+  breatheLink: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start', paddingVertical: 4 },
+  slowCard: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  greeting: { flexDirection: 'row', flexWrap: 'wrap' },
+  fabGlow: { position: 'absolute', left: -40, right: -40, top: -26, bottom: -34 },
   dock: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center' },
   fab: {
     flexDirection: 'row',
@@ -453,6 +568,5 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   fabIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  rings: { width: 150, height: 150, alignItems: 'center', justifyContent: 'center' },
   ringCore: { width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center' },
 });

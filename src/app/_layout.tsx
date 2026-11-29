@@ -109,6 +109,11 @@ function Navigator() {
       <Stack.Screen name="entry/[id]" options={{ headerShown: false }} />
       <Stack.Screen name="insights" options={{ headerShown: false }} />
       <Stack.Screen name="about" options={{ headerShown: false }} />
+      {/* A moment apart from the journal: it fades in rather than sliding. */}
+      <Stack.Screen
+        name="breathe"
+        options={{ presentation: 'fullScreenModal', animation: 'fade', headerShown: false }}
+      />
       <Stack.Screen name="dev" options={{ title: 'Developer' }} />
     </Stack>
   );

@@ -3,7 +3,6 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Animated,
   AppState,
   BackHandler,
   Linking,
@@ -11,20 +10,31 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
+import Animated, {
+  FadeIn as Enter,
+  ZoomIn,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  type SharedValue,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useWavRecorder } from '../../core/audio/useWavRecorder';
 import { useServices } from '../../services/ServiceProvider';
 import { describeError, isPermissionError } from '../../shared/errors';
 import { formatDuration } from '../../shared/format';
+import { haptic } from '../../shared/haptics';
 import { useTheme } from '../../shared/theme';
-import { Button, Card, FadeIn, Glyph, IconButton, PressableScale, Text } from '../../shared/ui';
+import { Aurora, Button, Card, FadeIn, Glyph, GlowOrb, IconButton, PressableScale, Text } from '../../shared/ui';
 import { PROMPTS, nextPromptIndex } from './prompts';
 
 /** Bars in the live waveform. One per audio buffer, newest on the right. */
 const WAVE_BARS = 48;
 /** Below this, discarding needs no confirmation — it was a false start. */
 const CONFIRM_DISCARD_AFTER_MS = 5_000;
+/** How long the "saved" moment holds before the journal comes back. */
+const SAVED_HOLD_MS = 1_400;
 
 export default function RecordScreen() {
   const theme = useTheme();
@@ -36,6 +46,8 @@ export default function RecordScreen() {
   const [errorText, setErrorText] = useState('');
   const [needsSettings, setNeedsSettings] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const reduceMotion = useReducedMotion();
   const [promptIndex, setPromptIndex] = useState(() => Math.floor(Math.random() * PROMPTS.length));
 
   const isRecording = recorder.state === 'recording';
@@ -53,6 +65,13 @@ export default function RecordScreen() {
     setWave(recorder.durationMs === 0 ? [] : (prev) => [...prev.slice(-(WAVE_BARS - 1)), recorder.level]);
   }
 
+  // Your voice, smoothed on the UI thread. The orb reads it every frame
+  // without a single re-render.
+  const voice = useSharedValue(0);
+  useEffect(() => {
+    voice.value = withSpring(isRecording ? recorder.level : 0, { damping: 18, stiffness: 170 });
+  }, [voice, isRecording, recorder.level]);
+
   const report = useCallback((error: unknown) => {
     setErrorText(describeError(error));
     setNeedsSettings(isPermissionError(error));
@@ -63,6 +82,7 @@ export default function RecordScreen() {
     setNeedsSettings(false);
     try {
       await recorder.start();
+      haptic.firm();
     } catch (error) {
       report(error);
     }
@@ -79,18 +99,22 @@ export default function RecordScreen() {
     try {
       const recording = await recorder.stop();
       await services.journal.createEntryFromRecording(recording);
-      router.back();
+      // A beat to feel it land before the journal returns: what you said is
+      // safe, and saying it counted for something.
+      setSaved(true);
+      haptic.success();
+      setTimeout(() => router.back(), reduceMotion ? SAVED_HOLD_MS / 2 : SAVED_HOLD_MS);
     } catch (error) {
       report(error);
-    } finally {
       setSaving(false);
     }
-  }, [recorder, router, services, report]);
+  }, [recorder, router, services, report, reduceMotion]);
 
   const resume = useCallback(async () => {
     setErrorText('');
     try {
       await recorder.resume();
+      haptic.soft();
     } catch (error) {
       report(error);
     }
@@ -130,13 +154,13 @@ export default function RecordScreen() {
   // saving, it waits; otherwise it closes the screen as usual.
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (saving) return true;
+      if (saving || saved) return true;
       if (!inSession) return false;
       close();
       return true;
     });
     return () => subscription.remove();
-  }, [saving, inSession, close]);
+  }, [saving, saved, inSession, close]);
 
   return (
     <View
@@ -149,6 +173,12 @@ export default function RecordScreen() {
           paddingHorizontal: theme.spacing.xl,
         },
       ]}>
+      {/* The light warms toward the recording colour while you talk. */}
+      <Aurora
+        tint={inSession ? theme.colors.recording : undefined}
+        focus="centre"
+        strength={inSession ? 0.7 : 0.9}
+      />
       <View style={styles.topBar}>
         <IconButton
           icon="close"
@@ -196,11 +226,17 @@ export default function RecordScreen() {
             <Text variant="label" tone="faint">
               A place to start
             </Text>
-            <Text variant="display" align="center">
-              {PROMPTS[promptIndex]}
-            </Text>
+            {/* Keyed by prompt, so a new one fades in rather than snapping. */}
+            <Animated.View key={promptIndex} entering={Enter.duration(500)}>
+              <Text variant="display" align="center">
+                {PROMPTS[promptIndex]}
+              </Text>
+            </Animated.View>
             <Pressable
-              onPress={() => setPromptIndex(nextPromptIndex)}
+              onPress={() => {
+                haptic.tick();
+                setPromptIndex(nextPromptIndex);
+              }}
               accessibilityRole="button"
               hitSlop={12}>
               <Text variant="captionStrong" tone="accent">
@@ -228,7 +264,14 @@ export default function RecordScreen() {
           <View style={styles.sideSlot}>
             {inSession && !saving && (
               <PressableScale
-                onPress={isPaused ? resume : recorder.pause}
+                onPress={
+                  isPaused
+                    ? resume
+                    : () => {
+                        recorder.pause();
+                        haptic.soft();
+                      }
+                }
                 pressedScale={0.9}
                 accessibilityRole="button"
                 accessibilityLabel={isPaused ? 'Resume recording' : 'Pause recording'}
@@ -241,8 +284,8 @@ export default function RecordScreen() {
             )}
           </View>
           <RecordControl
-            state={saving ? 'saving' : inSession ? 'recording' : 'idle'}
-            level={isRecording ? recorder.level : 0}
+            state={saving ? 'saving' : isRecording ? 'recording' : isPaused ? 'paused' : 'idle'}
+            voice={voice}
             onPress={inSession ? stop : start}
           />
           <View style={styles.sideSlot} />
@@ -257,7 +300,43 @@ export default function RecordScreen() {
                 : 'Tap to start talking'}
         </Text>
       </View>
+
+      {saved && <SavedMoment />}
     </View>
+  );
+}
+
+/** The moment after Stop: a bloom of light, a tick, and a kind word. */
+function SavedMoment() {
+  const theme = useTheme();
+  return (
+    <Animated.View
+      entering={Enter.duration(260)}
+      style={[
+        StyleSheet.absoluteFill,
+        styles.centre,
+        { backgroundColor: theme.colors.background, gap: theme.spacing.xl },
+      ]}
+      accessibilityViewIsModal
+      accessibilityLiveRegion="assertive"
+      accessibilityLabel="Saved. Thank you for taking a moment for yourself.">
+      <Aurora tint={theme.colors.success} focus="centre" />
+      <Animated.View entering={ZoomIn.springify().damping(14).stiffness(140)}>
+        <GlowOrb size={88} color={theme.colors.success}>
+          <View style={[styles.savedCore, { backgroundColor: theme.colors.success }]}>
+            <Glyph name="check" color="#FFFFFF" size={40} />
+          </View>
+        </GlowOrb>
+      </Animated.View>
+      <Animated.View entering={Enter.duration(500).delay(260)} style={{ gap: theme.spacing.xs }}>
+        <Text variant="display" align="center">
+          Saved
+        </Text>
+        <Text variant="body" tone="muted" align="center">
+          Thank you for taking a moment for yourself.
+        </Text>
+      </Animated.View>
+    </Animated.View>
   );
 }
 
@@ -290,64 +369,46 @@ const CONTROL = 84;
 
 function RecordControl({
   state,
-  level,
+  voice,
   onPress,
 }: {
-  state: 'idle' | 'recording' | 'saving';
-  level: number;
+  state: 'idle' | 'recording' | 'paused' | 'saving';
+  voice: SharedValue<number>;
   onPress: () => void;
 }) {
   const theme = useTheme();
-  const [halo] = useState(() => new Animated.Value(0));
-
-  // The halo swells with your voice, so you can see it is hearing you.
-  useEffect(() => {
-    Animated.spring(halo, {
-      toValue: state === 'recording' ? level : 0,
-      useNativeDriver: true,
-      speed: 30,
-      bounciness: 0,
-    }).start();
-  }, [halo, level, state]);
-
-  const recording = state === 'recording';
+  const live = state === 'recording' || state === 'paused';
   const fill = state === 'idle' ? theme.colors.accent : theme.colors.recording;
 
+  // Idle, the orb breathes slowly — an invitation. Recording, it swells with
+  // your voice and rings travel outward, so you can see it hearing you.
   return (
     <View style={styles.controlBox}>
-      <Animated.View
-        style={[
-          styles.halo,
-          {
-            backgroundColor: theme.colors.recordingSoft,
-            opacity: recording ? 1 : 0,
-            transform: [{ scale: halo.interpolate({ inputRange: [0, 1], outputRange: [1.05, 1.6] }) }],
-          },
-        ]}
-      />
-      <PressableScale
-        onPress={onPress}
-        disabled={state === 'saving'}
-        pressedScale={0.92}
-        accessibilityRole="button"
-        accessibilityLabel={recording ? 'Stop and save' : 'Start recording'}
-        style={[
-          styles.control,
-          {
-            backgroundColor: fill,
-            boxShadow: `0 10px 28px ${theme.colors.shadow}`,
-          },
-        ]}>
-        {state === 'saving' ? (
-          <ActivityIndicator color="#FFFFFF" />
-        ) : (
-          <Glyph
-            name={recording ? 'stop' : 'mic'}
-            color={state === 'idle' ? theme.colors.onAccent : '#FFFFFF'}
-            size={recording ? 30 : 34}
-          />
-        )}
-      </PressableScale>
+      <GlowOrb size={CONTROL} color={fill} swell={voice} idle={state === 'idle'} ripple={state === 'recording'}>
+        <PressableScale
+          onPress={onPress}
+          disabled={state === 'saving'}
+          pressedScale={0.92}
+          accessibilityRole="button"
+          accessibilityLabel={live ? 'Stop and save' : 'Start recording'}
+          style={[
+            styles.control,
+            {
+              backgroundColor: fill,
+              boxShadow: `0 10px 28px ${theme.colors.shadow}`,
+            },
+          ]}>
+          {state === 'saving' ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Glyph
+              name={live ? 'stop' : 'mic'}
+              color={state === 'idle' ? theme.colors.onAccent : '#FFFFFF'}
+              size={live ? 30 : 34}
+            />
+          )}
+        </PressableScale>
+      </GlowOrb>
     </View>
   );
 }
@@ -371,7 +432,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   controlBox: { width: CONTROL * 1.7, height: CONTROL * 1.7, alignItems: 'center', justifyContent: 'center' },
-  halo: { position: 'absolute', width: CONTROL, height: CONTROL, borderRadius: CONTROL / 2 },
+  savedCore: { width: 88, height: 88, borderRadius: 44, alignItems: 'center', justifyContent: 'center' },
   control: {
     width: CONTROL,
     height: CONTROL,
