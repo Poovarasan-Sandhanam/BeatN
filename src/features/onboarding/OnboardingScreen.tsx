@@ -5,7 +5,7 @@ import { getModelSpec } from '../../core/models/catalog';
 import type { ModelBundle } from '../../core/models/bundles';
 import { formatBytes } from '../../shared/format';
 import { useTheme } from '../../shared/theme';
-import { Button, Card, FadeIn, Glyph, ProgressBar, Screen, Text } from '../../shared/ui';
+import { Aurora, Button, Card, FadeIn, Glyph, GlowOrb, ProgressBar, Screen, Text } from '../../shared/ui';
 import { useBundleInstall } from './useBundleInstall';
 
 export interface OnboardingScreenProps {
@@ -50,10 +50,16 @@ export default function OnboardingScreen({ bundle, onReady }: OnboardingScreenPr
 
   return (
     <Screen>
+      <Aurora />
       <View style={[styles.fill, { justifyContent: 'center', gap: theme.spacing.xxl }]}>
         <FadeIn style={{ gap: theme.spacing.lg }}>
-          <View style={[styles.mark, { backgroundColor: theme.colors.accent }]}>
-            <Glyph name="mic" color={theme.colors.onAccent} size={26} />
+          {/* The mark breathes slowly while you decide. */}
+          <View style={styles.markSlot}>
+            <GlowOrb size={56} color={theme.colors.accent} idle>
+              <View style={[styles.mark, { backgroundColor: theme.colors.accent }]}>
+                <Glyph name="mic" color={theme.colors.onAccent} size={26} />
+              </View>
+            </GlowOrb>
           </View>
           <Text variant="hero">Your thoughts,{'\n'}kept private.</Text>
           <Text variant="body" tone="muted">
@@ -153,6 +159,7 @@ export default function OnboardingScreen({ bundle, onReady }: OnboardingScreenPr
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   mark: { width: 56, height: 56, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  markSlot: { alignSelf: 'flex-start' },
   promise: { flexDirection: 'row', gap: 14, alignItems: 'flex-start' },
   promiseIndex: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   progressHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },

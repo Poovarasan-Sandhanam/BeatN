@@ -11,7 +11,7 @@ import type { VoiceReading } from '../../domain/voice/voiceCues';
 import { useServices } from '../../services/ServiceProvider';
 import { formatDuration } from '../../shared/format';
 import { useTheme } from '../../shared/theme';
-import { Button, Card, Chip, FadeIn, Glyph, IconButton, PressableScale, Screen, Text } from '../../shared/ui';
+import { Aurora, Button, Card, Chip, FadeIn, Glyph, IconButton, PressableScale, Screen, Text } from '../../shared/ui';
 import {
   PROCESSING_STEPS,
   describeStatus,
@@ -110,6 +110,8 @@ export default function EntryDetailScreen() {
 
   return (
     <View style={[styles.fill, { backgroundColor: theme.colors.background }]}>
+      {/* Quieter than home: this screen is for reading. Tinted by the entry's mood. */}
+      <Aurora tint={mood?.color} strength={0.55} />
       <View
         style={[
           styles.topBar,

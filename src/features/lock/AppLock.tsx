@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { authenticate, canAuthenticate } from '../../core/security/deviceAuth';
 import { useTheme } from '../../shared/theme';
-import { Button, FadeIn, Glyph, Text } from '../../shared/ui';
+import { Aurora, Button, FadeIn, Glyph, Text } from '../../shared/ui';
 import { shouldLockOnReturn } from './lockPolicy';
 
 type LockState = 'checking' | 'locked' | 'unlocked' | 'disabled';
@@ -120,6 +120,8 @@ function LockScreen({
         },
       ]}
       accessibilityViewIsModal>
+      {/* Only once Face ID has finished: while it asks, this must match the launch screen. */}
+      {showControls && <Aurora focus="centre" strength={0.8} />}
       <View style={[styles.fill, styles.centre, { gap: theme.spacing.lg }]}>
         <Mark />
         {showControls && (

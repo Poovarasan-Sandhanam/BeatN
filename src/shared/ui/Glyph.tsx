@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-export type GlyphName = 'mic' | 'stop' | 'play' | 'pause' | 'close' | 'back' | 'lock' | 'info';
+export type GlyphName = 'mic' | 'stop' | 'play' | 'pause' | 'close' | 'back' | 'lock' | 'info' | 'check';
 
 export interface GlyphProps {
   name: GlyphName;
@@ -13,7 +13,7 @@ export interface GlyphProps {
 /**
  * A handful of icons drawn from plain Views.
  *
- * The app needs eight icons. An icon font or SVG renderer would add a native
+ * The app needs nine icons. An icon font or SVG renderer would add a native
  * dependency and a rebuild for that; these are geometric enough to draw.
  */
 export function Glyph({ name, color, size = 24 }: GlyphProps) {
@@ -180,6 +180,22 @@ export function Glyph({ name, color, size = 24 }: GlyphProps) {
             }}
           />
         </>
+      );
+      break;
+    case 'check':
+      // An L turned on its side: the short arm left, the long arm rising right.
+      content = (
+        <View
+          style={{
+            marginTop: -s * 0.12,
+            width: s * 0.3,
+            height: s * 0.56,
+            borderRightWidth: stroke * 1.2,
+            borderBottomWidth: stroke * 1.2,
+            borderColor: color,
+            transform: [{ rotate: '45deg' }],
+          }}
+        />
       );
       break;
     case 'lock':

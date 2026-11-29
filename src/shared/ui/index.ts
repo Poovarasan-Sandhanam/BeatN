@@ -1,9 +1,12 @@
+export { Aurora, type AuroraProps } from './Aurora';
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from './Button';
 export { Card, type CardProps } from './Card';
 export { Chip, type ChipProps } from './Chip';
+export { CountUp, type CountUpProps } from './CountUp';
 export { ErrorBoundary } from './ErrorBoundary';
 export { FadeIn, type FadeInProps } from './FadeIn';
 export { Glyph, type GlyphName, type GlyphProps } from './Glyph';
+export { GlowOrb, type GlowOrbProps } from './GlowOrb';
 export { IconButton, type IconButtonProps } from './IconButton';
 export { PressableScale, type PressableScaleProps } from './PressableScale';
 export { ProgressBar, type ProgressBarProps } from './ProgressBar';
