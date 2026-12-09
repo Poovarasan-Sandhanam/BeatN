@@ -181,7 +181,7 @@ export default function HomeScreen() {
                 {/* Under a minute in total reads as "<1", not a discouraging zero. */}
                 <StatTile
                   value={insights.totalMinutes === 0 && entries.length > 0 ? '<1' : insights.totalMinutes}
-                  label={insights.totalMinutes === 1 ? 'minute' : 'minutes'}
+                  label={insights.totalMinutes <= 1 ? 'minute' : 'minutes'}
                 />
               </PressableScale>
               <PressableScale

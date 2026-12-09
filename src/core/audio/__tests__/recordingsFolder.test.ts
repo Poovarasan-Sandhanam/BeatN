@@ -1,3 +1,5 @@
+import { currentRecordingUri } from '../recordingsFolder';
+
 const CURRENT = 'file:///Containers/NEW/Documents';
 
 jest.mock('expo-file-system', () => {
@@ -18,8 +20,6 @@ jest.mock('expo-file-system', () => {
   }
   return { Directory, File, Paths: { document: { uri: 'file:///Containers/NEW/Documents' } } };
 });
-
-import { currentRecordingUri } from '../recordingsFolder';
 
 describe('currentRecordingUri', () => {
   it('re-anchors a recording saved by an earlier install to the current folder', () => {
